@@ -6,6 +6,8 @@ import Dashboard from './components/Dashboard';
 import Reader from './components/Reader';
 import ProgressMatrix from './components/ProgressMatrix';
 import ReflectionsAndBookmarks from './components/ReflectionsAndBookmarks';
+import WikiDirectory from './components/WikiDirectory';
+import WikiPage from './components/WikiPage';
 import Login from './components/Login';
 import Signup from './components/Signup';
 import Widget from './components/Widget';
@@ -46,6 +48,22 @@ function App() {
             element={
               <PrivateRoute>
                 <ReflectionsAndBookmarks />
+              </PrivateRoute>
+            } 
+          />
+          <Route 
+            path="/wiki" 
+            element={
+              <PrivateRoute>
+                <WikiDirectory />
+              </PrivateRoute>
+            } 
+          />
+          <Route 
+            path="/wiki/:slug" 
+            element={
+              <PrivateRoute>
+                <WikiPage />
               </PrivateRoute>
             } 
           />

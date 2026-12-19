@@ -1,33 +1,389 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    
-    // User accounts collection
+
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Single-user private Catholic Scripture study application using
+    // Firebase Authentication. Every user-owned document is scoped to
+    // request.auth.uid either via document ID or an immutable `userId` field.
+    //
+    // Collection: users
+    // Document ID: {userId} (must match request.auth.uid)
+    // Fields:
+    //   - Private user profile/settings fields (<= 30 keys; privilege fields disallowed)
+    //
+    // Collection: notes
+    // Document ID: auto-generated
+    // Fields:
+    //   - userId: string (required, immutable, == request.auth.uid)
+    //   - text: string (required, 1..50000 chars)
+    //   - createdAt: number (required, immutable on update if present)
+    //   - updatedAt: number | null (optional)
+    //   - bookId: string | null (optional, 1..60 chars)
+    //   - chapter: string (1..20 chars) | int (0..200) | null (optional)
+    //   - verse: string (<= 60 chars) | int (0..300) | null (optional)
+    //   - isDayNote: bool | null (optional)
+    //   - podcastDay: int (1..366) | null (optional)
+    //   - isGospelNote: bool | null (optional)
+    //   - liturgicalDate: string (<= 40 chars) | null (optional)
+    //   - feastName: string (<= 300 chars) | null (optional)
+    //   - liturgicalColor: string (<= 30 chars) | null (optional)
+    //   - gospelCitation: string (<= 200 chars) | null (optional)
+    //   - tags: list of strings (<= 50 items) | null (optional)
+    //
+    // Collection: favorites
+    // Document ID: auto-generated
+    // Fields:
+    //   - userId: string (required, immutable, == request.auth.uid)
+    //   - bookId: string (required, 1..60 chars)
+    //   - chapter: string (1..10 chars) | int (1..200) (required)
+    //   - verse: string (required, 1..60 chars)
+    //   - createdAt: number (required, immutable on update if present)
+    //
+    // Collection: userProgress
+    // Document ID: {progressId} (must match request.auth.uid)
+    // Fields:
+    //   - userId: string (optional, == progressId)
+    //   - completedDays: list of ints (optional, <= 366 items)
+    //   - completedGospelDays: list of date strings (optional, <= 10000 items)
+    //   - updatedAt: number | null (optional)
+    //
+    // Collection: customScriptures
+    // Document ID: {uid}_{bookId}_{chapter}
+    // Fields:
+    //   - userId: string (required, immutable, == request.auth.uid)
+    //   - bookId: string (required, 1..60 chars)
+    //   - chapter: string (1..10 chars) | int (1..200) (required)
+    //   - verses: map (required, <= 200 verse entries)
+    //   - createdAt: number (required; may be refreshed on full re-transcription)
+    //
+    // Collection: entities (Scripture Wiki entries)
+    // Document ID: auto-generated
+    // Fields (exact 10 fields via hasOnly):
+    //   - userId: string (required, immutable, == request.auth.uid)
+    //   - name: string (required, 1..120 chars)
+    //   - slug: string (required, 1..120 chars, ^[a-z0-9]+(?:-[a-z0-9]+)*$)
+    //   - category: string (required, in ['person', 'place', 'thing', 'theme', 'event', 'other'])
+    //   - aliases: list of strings (required, <= 30 items)
+    //   - summary: string (required, <= 500 chars)
+    //   - notes: string (required, <= 50000 chars)
+    //   - autoLink: bool (required)
+    //   - createdAt: number (required, immutable on update)
+    //   - updatedAt: number (required)
+    //
+    // Collection: entityLinks (Manual Scripture-to-Wiki links)
+    // Document ID: auto-generated
+    // Fields (exact 11 fields via hasOnly):
+    //   - userId: string (required, immutable, == request.auth.uid)
+    //   - entityId: string (required, 1..128 chars)
+    //   - linkType: string (required, in ['verse', 'phrase'])
+    //   - bookId: string (required, 1..60 chars)
+    //   - chapter: string (required, 1..10 chars)
+    //   - verse: string (required, 1..60 chars)
+    //   - phrase: string (<= 500 chars) | null (optional/nullable)
+    //   - occurrenceIndex: int (>= 0) | null (optional/nullable)
+    //   - translation: string in ['douay-rheims', 'rsv-ce'] | null (optional/nullable)
+    //   - note: string (required, <= 1000 chars)
+    //   - createdAt: number (required, immutable on update)
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isDocOwner() {
+      return isAuthenticated() && resource.data.userId == request.auth.uid;
+    }
+
+    function uidUnchanged() {
+      return request.resource.data.userId is string &&
+             request.resource.data.userId == request.auth.uid;
+    }
+
+    function uidNotModified() {
+      return request.resource.data.userId is string &&
+             request.resource.data.userId == resource.data.userId;
+    }
+
+    function createdAtNotModified() {
+      return !('createdAt' in resource.data) ||
+             request.resource.data.createdAt == resource.data.createdAt;
+    }
+
+    function isNumber(val) {
+      return val is int || val is float;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidOptionalNullableString(data, field, minLen, maxLen) {
+      return !(field in data) ||
+             data[field] == null ||
+             isValidString(data[field], minLen, maxLen);
+    }
+
+    function isValidOptionalNullableBool(data, field) {
+      return !(field in data) ||
+             data[field] == null ||
+             data[field] is bool;
+    }
+
+    function isValidOptionalNullableNumber(data, field) {
+      return !(field in data) ||
+             data[field] == null ||
+             isNumber(data[field]);
+    }
+
+    function isValidSlug(slug) {
+      return isValidString(slug, 1, 120) &&
+             slug.matches('^[a-z0-9]+(?:-[a-z0-9]+)*$');
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in BOTH create and update rules)
+    // ===============================================================
+
+    function isValidUser(data, userId) {
+      return data is map &&
+             data.keys().size() <= 30 &&
+             !('role' in data) &&
+             !('roles' in data) &&
+             !('isAdmin' in data) &&
+             !('admin' in data) &&
+             !('permissions' in data) &&
+             (!('userId' in data) || (data.userId is string && data.userId == userId)) &&
+             (!('uid' in data) || (data.uid is string && data.uid == userId));
+    }
+
+    function isValidNote(data) {
+      return hasOnlyAllowedFields([
+               'userId', 'bookId', 'chapter', 'verse', 'text',
+               'isDayNote', 'podcastDay', 'isGospelNote',
+               'liturgicalDate', 'feastName', 'liturgicalColor',
+               'gospelCitation', 'createdAt', 'updatedAt', 'tags'
+             ]) &&
+             hasRequiredFields(['userId', 'text', 'createdAt']) &&
+             data.userId is string &&
+             data.userId == request.auth.uid &&
+             isValidString(data.text, 1, 50000) &&
+             isNumber(data.createdAt) &&
+             isValidOptionalNullableNumber(data, 'updatedAt') &&
+             isValidOptionalNullableString(data, 'bookId', 1, 60) &&
+             (!('chapter' in data) || data.chapter == null ||
+               isValidString(data.chapter, 1, 20) ||
+               (data.chapter is int && data.chapter >= 0 && data.chapter <= 200)) &&
+             (!('verse' in data) || data.verse == null ||
+               isValidString(data.verse, 0, 60) ||
+               (data.verse is int && data.verse >= 0 && data.verse <= 300)) &&
+             isValidOptionalNullableBool(data, 'isDayNote') &&
+             (!('podcastDay' in data) || data.podcastDay == null ||
+               (data.podcastDay is int && data.podcastDay >= 1 && data.podcastDay <= 366)) &&
+             isValidOptionalNullableBool(data, 'isGospelNote') &&
+             isValidOptionalNullableString(data, 'liturgicalDate', 0, 40) &&
+             isValidOptionalNullableString(data, 'feastName', 0, 300) &&
+             isValidOptionalNullableString(data, 'liturgicalColor', 0, 30) &&
+             isValidOptionalNullableString(data, 'gospelCitation', 0, 200) &&
+             (!('tags' in data) || data.tags == null ||
+               (data.tags is list &&
+                data.tags.size() <= 50 &&
+                (data.tags.size() == 0 || isValidString(data.tags[0], 0, 120))));
+    }
+
+    function isValidFavorite(data) {
+      return hasOnlyAllowedFields(['userId', 'bookId', 'chapter', 'verse', 'createdAt']) &&
+             hasRequiredFields(['userId', 'bookId', 'chapter', 'verse', 'createdAt']) &&
+             data.userId is string &&
+             data.userId == request.auth.uid &&
+             isValidString(data.bookId, 1, 60) &&
+             (isValidString(data.chapter, 1, 10) ||
+               (data.chapter is int && data.chapter >= 1 && data.chapter <= 200)) &&
+             isValidString(data.verse, 1, 60) &&
+             isNumber(data.createdAt);
+    }
+
+    function isValidUserProgress(data, progressId) {
+      return hasOnlyAllowedFields(['userId', 'completedDays', 'completedGospelDays', 'updatedAt']) &&
+             (!('userId' in data) || (data.userId is string && data.userId == progressId)) &&
+             (!('completedDays' in data) ||
+               (data.completedDays is list &&
+                data.completedDays.size() <= 366 &&
+                (data.completedDays.size() == 0 || data.completedDays[0] is int))) &&
+             (!('completedGospelDays' in data) ||
+               (data.completedGospelDays is list &&
+                data.completedGospelDays.size() <= 10000 &&
+                (data.completedGospelDays.size() == 0 || isValidString(data.completedGospelDays[0], 1, 20)))) &&
+             isValidOptionalNullableNumber(data, 'updatedAt');
+    }
+
+    function isValidCustomScripture(data) {
+      return hasOnlyAllowedFields(['userId', 'bookId', 'chapter', 'verses', 'createdAt']) &&
+             hasRequiredFields(['userId', 'bookId', 'chapter', 'verses', 'createdAt']) &&
+             data.userId is string &&
+             data.userId == request.auth.uid &&
+             isValidString(data.bookId, 1, 60) &&
+             (isValidString(data.chapter, 1, 10) ||
+               (data.chapter is int && data.chapter >= 1 && data.chapter <= 200)) &&
+             data.verses is map &&
+             data.verses.size() <= 200 &&
+             isNumber(data.createdAt);
+    }
+
+    function isValidEntity(data) {
+      return hasOnlyAllowedFields([
+               'userId', 'name', 'slug', 'category', 'aliases',
+               'summary', 'notes', 'autoLink', 'createdAt', 'updatedAt'
+             ]) &&
+             hasRequiredFields([
+               'userId', 'name', 'slug', 'category', 'aliases',
+               'summary', 'notes', 'autoLink', 'createdAt', 'updatedAt'
+             ]) &&
+             data.userId is string &&
+             data.userId == request.auth.uid &&
+             isValidString(data.name, 1, 120) &&
+             isValidSlug(data.slug) &&
+             data.category is string &&
+             data.category in ['person', 'place', 'thing', 'theme', 'event', 'other'] &&
+             data.aliases is list &&
+             data.aliases.size() <= 30 &&
+             (data.aliases.size() == 0 || isValidString(data.aliases[0], 0, 120)) &&
+             isValidString(data.summary, 0, 500) &&
+             isValidString(data.notes, 0, 50000) &&
+             data.autoLink is bool &&
+             isNumber(data.createdAt) &&
+             isNumber(data.updatedAt);
+    }
+
+    function isValidEntityLink(data) {
+      return hasOnlyAllowedFields([
+               'userId', 'entityId', 'linkType', 'bookId', 'chapter',
+               'verse', 'phrase', 'occurrenceIndex', 'translation',
+               'note', 'createdAt'
+             ]) &&
+             hasRequiredFields([
+               'userId', 'entityId', 'linkType', 'bookId', 'chapter',
+               'verse', 'note', 'createdAt'
+             ]) &&
+             data.userId is string &&
+             data.userId == request.auth.uid &&
+             isValidString(data.entityId, 1, 128) &&
+             data.linkType is string &&
+             data.linkType in ['verse', 'phrase'] &&
+             isValidString(data.bookId, 1, 60) &&
+             isValidString(data.chapter, 1, 10) &&
+             isValidString(data.verse, 1, 60) &&
+             isValidOptionalNullableString(data, 'phrase', 0, 500) &&
+             (!('occurrenceIndex' in data) || data.occurrenceIndex == null ||
+               (data.occurrenceIndex is int && data.occurrenceIndex >= 0)) &&
+             (!('translation' in data) || data.translation == null ||
+               (data.translation is string && data.translation in ['douay-rheims', 'rsv-ce'])) &&
+             isValidString(data.note, 0, 1000) &&
+             isNumber(data.createdAt);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // User accounts collection (owner-only PII protection)
     match /users/{userId} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
+      allow read, delete: if isOwner(userId);
+      allow create, update: if isOwner(userId) && isValidUser(request.resource.data, userId);
     }
-    
-    // Notes collection
+
+    // Notes collection (verse, chapter, podcast day, and Daily Gospel reflections)
     match /notes/{noteId} {
-      allow read, delete: if request.auth != null && resource.data.userId == request.auth.uid;
-      allow create, update: if request.auth != null && request.resource.data.userId == request.auth.uid;
-    }
-    
-    // Wiki Entities collection
-    match /entities/{entityId} {
-      allow read, delete: if request.auth != null && resource.data.userId == request.auth.uid;
-      allow create, update: if request.auth != null && request.resource.data.userId == request.auth.uid;
+      allow read, delete: if isDocOwner();
+      allow create: if isAuthenticated() &&
+                       uidUnchanged() &&
+                       isValidNote(request.resource.data);
+      allow update: if isDocOwner() &&
+                       uidNotModified() &&
+                       createdAtNotModified() &&
+                       isValidNote(request.resource.data);
     }
 
-    // User Reading Progress collection
+    // Favorites collection (bookmarked verses and ranges)
+    match /favorites/{favoriteId} {
+      allow read, delete: if isDocOwner();
+      allow create: if isAuthenticated() &&
+                       uidUnchanged() &&
+                       isValidFavorite(request.resource.data);
+      allow update: if isDocOwner() &&
+                       uidNotModified() &&
+                       createdAtNotModified() &&
+                       isValidFavorite(request.resource.data);
+    }
+
+    // User Reading Progress collection (BIAY 365-day plan & Daily Gospel tracking)
     match /userProgress/{progressId} {
-      allow read, write: if request.auth != null && progressId == request.auth.uid;
+      allow read, delete: if isOwner(progressId);
+      allow create, update: if isOwner(progressId) &&
+                               isValidUserProgress(request.resource.data, progressId);
     }
 
-    // Custom Scriptures collection
+    // Custom Scriptures collection (private RSV-CE transcriptions)
+    // Allows resource == null on read so onSnapshot on non-existent chapter docIds succeeds cleanly.
     match /customScriptures/{scriptureId} {
-      allow read: if request.auth != null && (resource == null || resource.data.userId == request.auth.uid);
-      allow create: if request.auth != null && request.resource.data.userId == request.auth.uid;
-      allow update, delete: if request.auth != null && resource.data.userId == request.auth.uid;
+      allow read: if isAuthenticated() &&
+                     (resource == null || resource.data.userId == request.auth.uid);
+      allow create: if isAuthenticated() &&
+                       uidUnchanged() &&
+                       isValidCustomScripture(request.resource.data);
+      allow update: if isDocOwner() &&
+                       uidNotModified() &&
+                       isValidCustomScripture(request.resource.data);
+      allow delete: if isDocOwner();
+    }
+
+    // Wiki Entities collection (Scripture Wiki entries)
+    match /entities/{entityId} {
+      allow read, delete: if isDocOwner();
+      allow create: if isAuthenticated() &&
+                       uidUnchanged() &&
+                       isValidEntity(request.resource.data);
+      allow update: if isDocOwner() &&
+                       uidNotModified() &&
+                       createdAtNotModified() &&
+                       isValidEntity(request.resource.data);
+    }
+
+    // Entity Links collection (Manual Scripture-to-Wiki links)
+    match /entityLinks/{linkId} {
+      allow read, delete: if isDocOwner();
+      allow create: if isAuthenticated() &&
+                       uidUnchanged() &&
+                       isValidEntityLink(request.resource.data);
+      allow update: if isDocOwner() &&
+                       uidNotModified() &&
+                       createdAtNotModified() &&
+                       isValidEntityLink(request.resource.data);
+    }
+
+    // Explicit catch-all default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
   }
 }

@@ -244,6 +244,53 @@ body {
   }
 }
 
+/* Native Modal Dialogs (Wiki Quick-Create, Quick-Peek, Tag Picker) */
+dialog.wiki-dialog:modal {
+  overscroll-behavior: contain;
+  margin: auto;
+  padding: 0;
+  border: 1px solid rgba(229, 193, 88, 0.28);
+  border-radius: var(--radius-md);
+  background: linear-gradient(180deg, #13181E 0%, #0B0E12 100%);
+  color: var(--text-ivory);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(229, 193, 88, 0.08);
+  max-width: min(560px, calc(100vw - 24px));
+  width: 100%;
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+}
+
+dialog.wiki-dialog::backdrop {
+  background: rgba(5, 7, 9, 0.72);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Subtle inline auto-linked Wiki terms inside Scripture verses */
+.wiki-auto-link {
+  display: inline;
+  background: none;
+  border: none;
+  padding: 0 1px;
+  margin: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  border-bottom: 1.5px dotted var(--wiki-accent, var(--color-sacred-gold));
+  border-radius: 2px;
+  transition: background-color var(--transition-fast), color var(--transition-fast);
+  min-height: auto !important;
+}
+
+.wiki-auto-link:hover,
+.wiki-auto-link:focus-visible {
+  background-color: rgba(229, 193, 88, 0.18);
+  color: var(--wiki-accent, var(--color-sacred-gold));
+  outline: none;
+}
+
 /* Mobile Responsive Media Queries & Utility Classes */
 .mobile-only {
   display: none !important;

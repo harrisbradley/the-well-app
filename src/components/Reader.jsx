@@ -22,6 +22,14 @@ import {
   parseDateInput,
   getVersesFromCitation 
 } from '../data/liturgicalHelper.js';
+import { useWiki } from '../hooks/useWiki';
+import { extractHashtags } from '../utils/wikiMatcher';
+import { getCategoryMeta } from '../data/wikiCategories';
+import WikiVerseText from './WikiVerseText';
+import WikiQuickPeek from './WikiQuickPeek';
+import WikiTagPicker from './WikiTagPicker';
+import WikiQuickCreateModal from './WikiQuickCreateModal';
+import { HashtagText } from './WikiMarkdown';
 
 const LITURGICAL_COLOR_MAP = {
   green: '#2D6A4F',
@@ -262,6 +270,28 @@ export default function Reader() {
   // Favorite Verses States
   const [favorites, setFavorites] = useState([]);
   const [favoritedVerses, setFavoritedVerses] = useState([]);
+
+  // Scripture Wiki States
+  const {
+    entities: wikiEntities,
+    entityLinks: wikiEntityLinks,
+    entityById: wikiEntityById,
+    entityBySlug: wikiEntityBySlug,
+    linksByEntityId: wikiLinksByEntityId,
+    entityMatcher: wikiEntityMatcher,
+    createEntity: createWikiEntity,
+    updateEntity: updateWikiEntity,
+    linkVerseToEntity,
+    unlinkEntityLink
+  } = useWiki();
+  const [wikiLinksEnabled, setWikiLinksEnabled] = useState(true);
+  const [peekEntityId, setPeekEntityId] = useState(null);
+  const [tagPickerOpen, setTagPickerOpen] = useState(false);
+  const [quickCreateModal, setQuickCreateModal] = useState({
+    open: false,
+    initialName: '',
+    autoLinkSelectedVerse: false
+  });
 
   // Layout & Mode States - Responsive threshold for tablets (< 1024px) and mobile screens
   const [isMobile, setIsMobile] = useState(() => typeof window !== 'undefined' ? window.innerWidth < 1024 : false);
@@ -824,6 +854,7 @@ export default function Reader() {
         bookId: activeBook.id,
         chapter: activeChapter,
         text: newNoteText,
+        tags: extractHashtags(newNoteText),
         createdAt: Date.now()
       };
 
@@ -876,6 +907,7 @@ export default function Reader() {
       const noteDocRef = doc(db, 'notes', id);
       await updateDoc(noteDocRef, {
         text: editingText,
+        tags: extractHashtags(editingText),
         updatedAt: Date.now()
       });
       setEditingNoteId(null);
@@ -988,6 +1020,74 @@ export default function Reader() {
       });
     }
   });
+
+  // Chapter-scoped Wiki entity links mapped to individual verse numbers
+  const chapterWikiLinks = useMemo(() => {
+    if (!activeBook) return [];
+    return wikiEntityLinks.filter(
+      (link) =>
+        link.bookId === activeBook.id &&
+        String(link.chapter) === String(activeChapter) &&
+        wikiEntityById.has(link.entityId)
+    );
+  }, [wikiEntityLinks, activeBook, activeChapter, wikiEntityById]);
+
+  const verseWikiTagsMap = useMemo(() => {
+    const map = new Map();
+    chapterWikiLinks.forEach((link) => {
+      const entity = wikiEntityById.get(link.entityId);
+      if (!entity) return;
+      parseVerseRange(link.verse).forEach((vNum) => {
+        if (!map.has(vNum)) map.set(vNum, []);
+        const list = map.get(vNum);
+        if (!list.some((entry) => entry.entity.id === entity.id)) {
+          list.push({ link, entity });
+        }
+      });
+    });
+    return map;
+  }, [chapterWikiLinks, wikiEntityById]);
+
+  const selectedVerseWikiLinks = useMemo(() => {
+    if (activeSelectedVerses.length === 0) return [];
+    const selectedSet = new Set(activeSelectedVerses.map(String));
+    return chapterWikiLinks.filter((link) =>
+      parseVerseRange(link.verse).some((v) => selectedSet.has(String(v)))
+    );
+  }, [chapterWikiLinks, activeSelectedVerses]);
+
+  const activePeekEntity = peekEntityId ? wikiEntityById.get(peekEntityId) || null : null;
+
+  const handleWikiTagClick = (matchedEntity, clickedSlug) => {
+    if (matchedEntity) {
+      setPeekEntityId(matchedEntity.id);
+    } else if (clickedSlug) {
+      const prettyName = clickedSlug
+        .split('-')
+        .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : ''))
+        .join(' ');
+      setQuickCreateModal({
+        open: true,
+        initialName: prettyName,
+        autoLinkSelectedVerse: false
+      });
+    }
+  };
+
+  const handleToggleVerseWikiEntity = async (entity, existingLink, noteText) => {
+    if (!activeBook || !activeChapter || activeSelectedVerses.length === 0) return;
+    if (existingLink) {
+      await unlinkEntityLink(existingLink.id);
+    } else {
+      await linkVerseToEntity({
+        entityId: entity.id,
+        bookId: activeBook.id,
+        chapter: String(activeChapter),
+        verse: formatVerseRange(activeSelectedVerses),
+        note: noteText || ''
+      });
+    }
+  };
 
   // Ascension Press Bible URL generator
   const ascensionUrl = `https://app.ascensionpress.com/bible/books/${activeBook.ascensionCode}/${activeChapter}`;
@@ -1319,6 +1419,26 @@ export default function Reader() {
                 </button>
 
                 <button
+                  onClick={() => navigate('/wiki')}
+                  title="Open Scripture Wiki"
+                  style={{
+                    background: 'rgba(255, 255, 255, 0.05)',
+                    border: '1px solid rgba(229, 193, 88, 0.25)',
+                    borderRadius: '6px',
+                    padding: isMobile ? '6px 10px' : '8px 14px',
+                    color: 'var(--color-sacred-gold)',
+                    fontSize: '12px',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '4px',
+                  }}
+                >
+                  📚 <span style={{ display: isMobile ? 'none' : 'inline' }}>Wiki</span>
+                </button>
+
+                <button
                   onClick={() => navigate(selectedPodcastDay ? `/matrix?day=${selectedPodcastDay}` : '/matrix')}
                   title="Progress Matrix"
                   style={{
@@ -1428,6 +1548,29 @@ export default function Reader() {
                   </button>
                 </div>
               )}
+              {/* Wiki Auto-Link Toggle */}
+              {(!ascensionMode || selectedGospelDate) && (
+                <button
+                  type="button"
+                  aria-pressed={wikiLinksEnabled}
+                  onClick={() => setWikiLinksEnabled((prev) => !prev)}
+                  title="Toggle clickable Scripture Wiki links in verse text"
+                  style={{
+                    background: wikiLinksEnabled ? 'rgba(229, 193, 88, 0.16)' : 'rgba(255, 255, 255, 0.04)',
+                    border: wikiLinksEnabled ? '1px solid rgba(229, 193, 88, 0.45)' : '1px solid rgba(255, 255, 255, 0.12)',
+                    borderRadius: '6px',
+                    padding: '4px 8px',
+                    color: wikiLinksEnabled ? 'var(--color-sacred-gold)' : 'var(--text-slate)',
+                    fontFamily: 'var(--font-sans)',
+                    fontSize: '11px',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  🔗 Wiki: {wikiLinksEnabled ? 'On' : 'Off'}
+                </button>
+              )}
+
               {/* Focus Mode */}
               <button
                 onClick={() => setDistractionFree(true)}
@@ -2112,6 +2255,8 @@ export default function Reader() {
                           const isSelected = activeSelectedVerses.includes(verseNum);
                           const hasNote = versesWithNotes.includes(verseNum);
                           const isFav = favoritedVerses.includes(verseNum);
+                          const verseWikiTags = verseWikiTagsMap.get(verseNum) || [];
+                          const hasWikiTag = verseWikiTags.length > 0;
                           const isGospelVerse = Boolean(gospelVersesInCurrentChapter?.has(verseNum));
                           const hasGospelInChapter = Boolean(gospelVersesInCurrentChapter && gospelVersesInCurrentChapter.size > 0);
 
@@ -2160,14 +2305,24 @@ export default function Reader() {
                                     const content = part.replace('[POETRY_INDENT]', '').replace('[/POETRY_INDENT]', '');
                                     return (
                                       <span key={idx} style={{ display: 'block', paddingLeft: '48px', fontStyle: 'italic', margin: '6px 0', color: '#E2DCD2' }}>
-                                        {content}
+                                        <WikiVerseText
+                                          text={content}
+                                          matcher={wikiEntityMatcher}
+                                          enabled={wikiLinksEnabled && !distractionFree}
+                                          onEntityClick={(entity) => setPeekEntityId(entity.id)}
+                                        />
                                       </span>
                                     );
                                   } else if (part.startsWith('[POETRY]')) {
                                     const content = part.replace('[POETRY]', '').replace('[/POETRY]', '');
                                     return (
                                       <span key={idx} style={{ display: 'block', paddingLeft: '24px', fontStyle: 'italic', margin: '6px 0', color: '#E2DCD2' }}>
-                                        {content}
+                                        <WikiVerseText
+                                          text={content}
+                                          matcher={wikiEntityMatcher}
+                                          enabled={wikiLinksEnabled && !distractionFree}
+                                          onEntityClick={(entity) => setPeekEntityId(entity.id)}
+                                        />
                                       </span>
                                     );
                                   } else {
@@ -2202,9 +2357,22 @@ export default function Reader() {
                                             {verseNum}
                                             {isGospelVerse && <span style={{ marginLeft: '1px', fontSize: '0.85em' }}>✨</span>}
                                             {hasNote && <span style={{ marginLeft: '2px', color: 'var(--color-sacred-gold)' }}>📝</span>}
+                                            {hasWikiTag && (
+                                              <span
+                                                title={`Wiki tags: ${verseWikiTags.map((t) => `#${t.entity.slug}`).join(', ')}`}
+                                                style={{ marginLeft: '2px' }}
+                                              >
+                                                🏷️
+                                              </span>
+                                            )}
                                           </sup>
                                         )}
-                                        {part.trim()}
+                                        <WikiVerseText
+                                          text={part.trim()}
+                                          matcher={wikiEntityMatcher}
+                                          enabled={wikiLinksEnabled && !distractionFree}
+                                          onEntityClick={(entity) => setPeekEntityId(entity.id)}
+                                        />
                                       </span>
                                     );
                                   }
@@ -2242,8 +2410,21 @@ export default function Reader() {
                                 {verseNum}
                                 {isGospelVerse && <span style={{ marginLeft: '1px', fontSize: '0.85em' }}>✨</span>}
                                 {hasNote && <span style={{ marginLeft: '2px', color: 'var(--color-sacred-gold)' }}>📝</span>}
+                                {hasWikiTag && (
+                                  <span
+                                    title={`Wiki tags: ${verseWikiTags.map((t) => `#${t.entity.slug}`).join(', ')}`}
+                                    style={{ marginLeft: '2px' }}
+                                  >
+                                    🏷️
+                                  </span>
+                                )}
                               </sup>
-                              {text}
+                              <WikiVerseText
+                                text={text}
+                                matcher={wikiEntityMatcher}
+                                enabled={wikiLinksEnabled && !distractionFree}
+                                onEntityClick={(entity) => setPeekEntityId(entity.id)}
+                              />
                             </span>
                           );
                         })
@@ -2254,6 +2435,8 @@ export default function Reader() {
                           const isSelected = activeSelectedVerses.includes(verseNum);
                           const hasNote = versesWithNotes.includes(verseNum);
                           const isFav = favoritedVerses.includes(verseNum);
+                          const verseWikiTags = verseWikiTagsMap.get(verseNum) || [];
+                          const hasWikiTag = verseWikiTags.length > 0;
                           const isGospelVerse = Boolean(gospelVersesInCurrentChapter?.has(verseNum));
                           const hasGospelInChapter = Boolean(gospelVersesInCurrentChapter && gospelVersesInCurrentChapter.size > 0);
 
@@ -2308,8 +2491,21 @@ export default function Reader() {
                                 {verseNum}
                                 {isGospelVerse && <span style={{ marginLeft: '1px', fontSize: '0.85em' }}>✨</span>}
                                 {hasNote && <span style={{ marginLeft: '2px', color: 'var(--color-sacred-gold)' }}>📝</span>}
+                                {hasWikiTag && (
+                                  <span
+                                    title={`Wiki tags: ${verseWikiTags.map((t) => `#${t.entity.slug}`).join(', ')}`}
+                                    style={{ marginLeft: '2px' }}
+                                  >
+                                    🏷️
+                                  </span>
+                                )}
                               </sup>
-                              {cleanText}
+                              <WikiVerseText
+                                text={cleanText}
+                                matcher={wikiEntityMatcher}
+                                enabled={wikiLinksEnabled && !distractionFree}
+                                onEntityClick={(entity) => setPeekEntityId(entity.id)}
+                              />
                             </span>
                           );
                         })
@@ -2853,7 +3049,11 @@ export default function Reader() {
                       whiteSpace: 'pre-wrap',
                       lineHeight: '1.5',
                     }}>
-                      {note.text}
+                      <HashtagText
+                        text={note.text}
+                        entityBySlug={wikiEntityBySlug}
+                        onTagClick={handleWikiTagClick}
+                      />
                     </p>
                   )}
                 </div>
@@ -2939,26 +3139,47 @@ export default function Reader() {
               )}
 
               {activeSelectedVerses.length > 0 && (
-                <button
-                  type="button"
-                  onClick={toggleFavoriteSelectedVerses}
-                  style={{
-                    background: activeSelectedVerses.every(v => favoritedVerses.includes(String(v))) 
-                      ? 'rgba(56, 189, 248, 0.25)' 
-                      : 'rgba(56, 189, 248, 0.12)',
-                    color: '#38BDF8',
-                    border: '1px solid rgba(56, 189, 248, 0.4)',
-                    borderRadius: '12px',
-                    padding: '3px 10px',
-                    fontSize: '11px',
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                    transition: 'all 0.15s ease',
-                    marginLeft: 'auto',
-                  }}
-                >
-                  {activeSelectedVerses.every(v => favoritedVerses.includes(String(v))) ? '★ Favorited' : '⭐ Favorite Verse'}
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setTagPickerOpen(true)}
+                    style={{
+                      background: selectedVerseWikiLinks.length > 0
+                        ? 'rgba(192, 132, 252, 0.24)'
+                        : 'rgba(192, 132, 252, 0.12)',
+                      color: '#C084FC',
+                      border: '1px solid rgba(192, 132, 252, 0.45)',
+                      borderRadius: '12px',
+                      padding: '3px 10px',
+                      fontSize: '11px',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      transition: 'all 0.15s ease',
+                    }}
+                  >
+                    🏷️ Tag{selectedVerseWikiLinks.length > 0 ? ` (${selectedVerseWikiLinks.length})` : ''}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={toggleFavoriteSelectedVerses}
+                    style={{
+                      background: activeSelectedVerses.every(v => favoritedVerses.includes(String(v))) 
+                        ? 'rgba(56, 189, 248, 0.25)' 
+                        : 'rgba(56, 189, 248, 0.12)',
+                      color: '#38BDF8',
+                      border: '1px solid rgba(56, 189, 248, 0.4)',
+                      borderRadius: '12px',
+                      padding: '3px 10px',
+                      fontSize: '11px',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      transition: 'all 0.15s ease',
+                      marginLeft: 'auto',
+                    }}
+                  >
+                    {activeSelectedVerses.every(v => favoritedVerses.includes(String(v))) ? '★ Favorited' : '⭐ Favorite Verse'}
+                  </button>
+                </>
               )}
 
               {(selectedPodcastDay || (matchingDays && matchingDays.length > 0)) && (
@@ -2988,6 +3209,39 @@ export default function Reader() {
                 </>
               )}
             </div>
+
+            {/* Attached Wiki Tags for Currently Selected Verse(s) */}
+            {activeSelectedVerses.length > 0 && selectedVerseWikiLinks.length > 0 && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center' }}>
+                <span style={{ fontSize: '10px', color: 'var(--text-dim)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                  Wiki Tags:
+                </span>
+                {selectedVerseWikiLinks.map((link) => {
+                  const ent = wikiEntityById.get(link.entityId);
+                  if (!ent) return null;
+                  const cat = getCategoryMeta(ent.category);
+                  return (
+                    <button
+                      key={link.id}
+                      type="button"
+                      onClick={() => setPeekEntityId(ent.id)}
+                      style={{
+                        padding: '2px 8px',
+                        borderRadius: '10px',
+                        fontSize: '11px',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                        background: `${cat.color}20`,
+                        color: cat.color,
+                        border: `1px solid ${cat.color}55`
+                      }}
+                    >
+                      {cat.icon} #{ent.slug}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
             {/* Verse Range Input (Shown if scope is Verse) */}
             {noteScope === 'verse' && (
@@ -3068,6 +3322,63 @@ export default function Reader() {
       </aside>
 
 
+
+      {/* Scripture Wiki Modals */}
+      <WikiQuickPeek
+        entity={activePeekEntity}
+        linkedVerseCount={activePeekEntity ? (wikiLinksByEntityId.get(activePeekEntity.id)?.length || 0) : 0}
+        entityBySlug={wikiEntityBySlug}
+        onClose={() => setPeekEntityId(null)}
+        onOpenFullPage={(slug) => navigate(`/wiki/${slug}`)}
+        onToggleAutoLink={(entity) => updateWikiEntity(entity.id, { autoLink: !entity.autoLink })}
+        onSelectTag={(matched, slug) => {
+          setPeekEntityId(null);
+          handleWikiTagClick(matched, slug);
+        }}
+      />
+
+      <WikiTagPicker
+        open={tagPickerOpen}
+        bookName={activeBook.name}
+        chapter={activeChapter}
+        verseRange={formatVerseRange(activeSelectedVerses)}
+        entities={wikiEntities}
+        activeLinks={selectedVerseWikiLinks}
+        onClose={() => setTagPickerOpen(false)}
+        onToggleEntity={handleToggleVerseWikiEntity}
+        onRequestCreateNew={(initialName) => {
+          setQuickCreateModal({
+            open: true,
+            initialName: initialName || '',
+            autoLinkSelectedVerse: true
+          });
+        }}
+      />
+
+      <WikiQuickCreateModal
+        open={quickCreateModal.open}
+        initialName={quickCreateModal.initialName}
+        onClose={() =>
+          setQuickCreateModal({ open: false, initialName: '', autoLinkSelectedVerse: false })
+        }
+        onCreate={async (data) => {
+          const created = await createWikiEntity(data);
+          if (
+            created &&
+            quickCreateModal.autoLinkSelectedVerse &&
+            activeSelectedVerses.length > 0
+          ) {
+            await linkVerseToEntity({
+              entityId: created.id,
+              bookId: activeBook.id,
+              chapter: String(activeChapter),
+              verse: formatVerseRange(activeSelectedVerses),
+              note: ''
+            });
+          }
+          return created;
+        }}
+      />
 
       {/* Embedded CSS for spin animations */}
       <style>{`
