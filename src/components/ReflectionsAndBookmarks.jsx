@@ -18,6 +18,7 @@ import { useWiki } from '../hooks/useWiki';
 import { extractHashtags } from '../utils/wikiMatcher';
 import { HashtagText } from './WikiMarkdown';
 import WikiQuickCreateModal from './WikiQuickCreateModal';
+import WikiHashtagTextarea from './WikiHashtagTextarea';
 
 const LITURGICAL_COLOR_MAP = {
   green: '#2D6A4F',
@@ -108,7 +109,7 @@ export default function ReflectionsAndBookmarks() {
   const [savingNoteId, setSavingNoteId] = useState(null);
 
   // Wiki integration for clickable #tags
-  const { entityBySlug: wikiEntityBySlug, createEntity: createWikiEntity } = useWiki();
+  const { entities: wikiEntities, entityBySlug: wikiEntityBySlug, createEntity: createWikiEntity } = useWiki();
   const [createWikiName, setCreateWikiName] = useState(null);
 
   const handleWikiTagClick = (matchedEntity, clickedSlug) => {
@@ -1223,8 +1224,10 @@ export default function ReflectionsAndBookmarks() {
                   {!isFavorite && (
                     isEditing ? (
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                        <textarea
+                        <WikiHashtagTextarea
                           className="input-field"
+                          entities={wikiEntities}
+                          menuPosition="below"
                           value={editingText}
                           onChange={(e) => setEditingText(e.target.value)}
                           style={{
@@ -1372,6 +1375,7 @@ export default function ReflectionsAndBookmarks() {
       <WikiQuickCreateModal
         open={createWikiName !== null}
         initialName={createWikiName || ''}
+        entities={wikiEntities}
         onClose={() => setCreateWikiName(null)}
         onCreate={async (data) => {
           const created = await createWikiEntity(data);

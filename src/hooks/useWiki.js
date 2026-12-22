@@ -273,6 +273,65 @@ export function useWiki() {
     [currentUser, entityLinks]
   );
 
+  const linkPhraseToEntity = useCallback(
+    async ({
+      entityId,
+      bookId,
+      chapter,
+      verse,
+      phrase,
+      occurrenceIndex = 0,
+      translation = 'douay-rheims',
+      note = ''
+    }) => {
+      if (!currentUser) throw new Error('Must be signed in to tag a phrase.');
+      const cleanBookId = String(bookId || '').trim().slice(0, 60);
+      const cleanChapter = String(chapter || '').trim().slice(0, 10);
+      const cleanVerse = String(verse || '').trim().slice(0, 60);
+      const cleanPhrase = String(phrase || '').trim().slice(0, 500);
+      const safeOccurrence =
+        Number.isInteger(occurrenceIndex) && occurrenceIndex >= 0
+          ? occurrenceIndex
+          : Math.max(0, Math.floor(Number(occurrenceIndex) || 0));
+      const cleanTranslation = translation === 'rsv-ce' ? 'rsv-ce' : 'douay-rheims';
+
+      if (!entityId || !cleanBookId || !cleanChapter || !cleanVerse || !cleanPhrase) {
+        throw new Error('Missing scripture coordinates or phrase text for wiki link.');
+      }
+
+      const duplicate = entityLinks.find(
+        (l) =>
+          l.entityId === entityId &&
+          l.linkType === 'phrase' &&
+          l.bookId === cleanBookId &&
+          String(l.chapter) === cleanChapter &&
+          String(l.verse) === cleanVerse &&
+          (l.phrase || '').toLowerCase() === cleanPhrase.toLowerCase() &&
+          (l.occurrenceIndex ?? 0) === safeOccurrence &&
+          (l.translation || 'douay-rheims') === cleanTranslation
+      );
+      if (duplicate) return duplicate;
+
+      const payload = {
+        userId: currentUser.uid,
+        entityId,
+        linkType: 'phrase',
+        bookId: cleanBookId,
+        chapter: cleanChapter,
+        verse: cleanVerse,
+        phrase: cleanPhrase,
+        occurrenceIndex: safeOccurrence,
+        translation: cleanTranslation,
+        note: String(note || '').trim().slice(0, 1000),
+        createdAt: Date.now()
+      };
+
+      const docRef = await addDoc(collection(db, 'entityLinks'), payload);
+      return { id: docRef.id, ...payload };
+    },
+    [currentUser, entityLinks]
+  );
+
   const unlinkEntityLink = useCallback(
     async (linkId) => {
       if (!currentUser || !linkId) return;
@@ -303,6 +362,7 @@ export function useWiki() {
     updateEntity,
     deleteEntity,
     linkVerseToEntity,
+    linkPhraseToEntity,
     unlinkEntityLink,
     updateEntityLinkNote
   };

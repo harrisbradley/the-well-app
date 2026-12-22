@@ -291,6 +291,29 @@ dialog.wiki-dialog::backdrop {
   outline: none;
 }
 
+/* Manually tagged Scripture phrases inside verses */
+.wiki-phrase-link {
+  display: inline;
+  background: color-mix(in srgb, var(--wiki-accent, #E5C158) 18%, transparent);
+  border: none;
+  border-bottom: 2px solid var(--wiki-accent, var(--color-sacred-gold));
+  padding: 0 3px;
+  margin: 0 1px;
+  font: inherit;
+  color: #FFFFFF;
+  cursor: pointer;
+  border-radius: 3px;
+  transition: background-color var(--transition-fast), box-shadow var(--transition-fast);
+  min-height: auto !important;
+}
+
+.wiki-phrase-link:hover,
+.wiki-phrase-link:focus-visible {
+  background: color-mix(in srgb, var(--wiki-accent, #E5C158) 32%, transparent);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--wiki-accent, #E5C158) 35%, transparent);
+  outline: none;
+}
+
 /* Mobile Responsive Media Queries & Utility Classes */
 .mobile-only {
   display: none !important;

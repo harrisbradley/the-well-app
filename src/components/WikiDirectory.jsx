@@ -601,6 +601,7 @@ export default function WikiDirectory() {
         open={createOpen}
         initialName={searchQuery.trim().replace(/^#/, '')}
         initialCategory={categoryFilter === 'all' ? 'person' : categoryFilter}
+        entities={entities}
         onClose={() => setCreateOpen(false)}
         onCreate={async (data) => {
           const created = await createEntity(data);

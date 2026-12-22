@@ -29,6 +29,7 @@ import WikiVerseText from './WikiVerseText';
 import WikiQuickPeek from './WikiQuickPeek';
 import WikiTagPicker from './WikiTagPicker';
 import WikiQuickCreateModal from './WikiQuickCreateModal';
+import WikiHashtagTextarea from './WikiHashtagTextarea';
 import { HashtagText } from './WikiMarkdown';
 
 const LITURGICAL_COLOR_MAP = {
@@ -282,16 +283,21 @@ export default function Reader() {
     createEntity: createWikiEntity,
     updateEntity: updateWikiEntity,
     linkVerseToEntity,
+    linkPhraseToEntity,
     unlinkEntityLink
   } = useWiki();
   const [wikiLinksEnabled, setWikiLinksEnabled] = useState(true);
   const [peekEntityId, setPeekEntityId] = useState(null);
   const [tagPickerOpen, setTagPickerOpen] = useState(false);
+  const [selectedPhrase, setSelectedPhrase] = useState(null);
+  const [phraseTagTarget, setPhraseTagTarget] = useState(null);
   const [quickCreateModal, setQuickCreateModal] = useState({
     open: false,
     initialName: '',
-    autoLinkSelectedVerse: false
+    autoLinkSelectedVerse: false,
+    phraseTarget: null
   });
+  const scriptureTextRef = useRef(null);
 
   // Layout & Mode States - Responsive threshold for tablets (< 1024px) and mobile screens
   const [isMobile, setIsMobile] = useState(() => typeof window !== 'undefined' ? window.innerWidth < 1024 : false);
@@ -467,9 +473,114 @@ export default function Reader() {
     window.scrollTo(0, 0);
   }, [activeBook, activeChapter]);
 
+  // Clear active phrase selection whenever reading location or translation changes
+  useEffect(() => {
+    setSelectedPhrase(null);
+    setPhraseTagTarget(null);
+  }, [activeBook, activeChapter, activeTranslation, ascensionMode]);
+
+  // Track text selections inside a single rendered verse for phrase-level wiki tagging
+  useEffect(() => {
+    if (ascensionMode && !selectedGospelDate) return;
+
+    const handleSelectionChange = () => {
+      if (tagPickerOpen || quickCreateModal.open) return;
+      const container = scriptureTextRef.current;
+      if (!container) return;
+
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+        setSelectedPhrase(null);
+        return;
+      }
+
+      const anchorEl =
+        sel.anchorNode?.nodeType === 3 ? sel.anchorNode.parentElement : sel.anchorNode;
+      const focusEl =
+        sel.focusNode?.nodeType === 3 ? sel.focusNode.parentElement : sel.focusNode;
+
+      if (!anchorEl || !focusEl || !container.contains(anchorEl) || !container.contains(focusEl)) {
+        setSelectedPhrase(null);
+        return;
+      }
+
+      const anchorVerseEl =
+        anchorEl.closest?.('[data-verse-text]') ||
+        anchorEl.closest?.('[data-verse-num]')?.querySelector('[data-verse-text]');
+      const focusVerseEl =
+        focusEl.closest?.('[data-verse-text]') ||
+        focusEl.closest?.('[data-verse-num]')?.querySelector('[data-verse-text]');
+
+      if (!anchorVerseEl || !focusVerseEl || anchorVerseEl !== focusVerseEl) {
+        setSelectedPhrase(null);
+        return;
+      }
+
+      const verseNum = anchorVerseEl.getAttribute('data-verse-text');
+      if (!verseNum) {
+        setSelectedPhrase(null);
+        return;
+      }
+
+      try {
+        const rawRange = sel.getRangeAt(0);
+        const clamped = rawRange.cloneRange();
+        if (!anchorVerseEl.contains(clamped.startContainer)) {
+          clamped.setStart(anchorVerseEl, 0);
+        }
+        if (!anchorVerseEl.contains(clamped.endContainer)) {
+          clamped.setEnd(anchorVerseEl, anchorVerseEl.childNodes.length);
+        }
+
+        const phrase = clamped.toString().replace(/\s+/g, ' ').trim();
+        if (phrase.length < 2 || phrase.length > 500) {
+          setSelectedPhrase(null);
+          return;
+        }
+
+        // Compute 0-based occurrence index of this phrase prior to the selection start
+        const beforeRange = document.createRange();
+        beforeRange.setStart(anchorVerseEl, 0);
+        beforeRange.setEnd(clamped.startContainer, clamped.startOffset);
+        const beforeText = beforeRange.toString().toLowerCase();
+        const lowerPhrase = phrase.toLowerCase();
+        let occurrenceIndex = 0;
+        let searchPos = 0;
+        while (searchPos <= beforeText.length - lowerPhrase.length) {
+          const found = beforeText.indexOf(lowerPhrase, searchPos);
+          if (found === -1) break;
+          occurrenceIndex += 1;
+          searchPos = found + lowerPhrase.length;
+        }
+
+        const effectiveTranslation =
+          activeTranslation === 'rsv-ce' && customVerses ? 'rsv-ce' : 'douay-rheims';
+
+        setSelectedPhrase({
+          verseNum,
+          phrase,
+          occurrenceIndex,
+          translation: effectiveTranslation
+        });
+      } catch {
+        setSelectedPhrase(null);
+      }
+    };
+
+    document.addEventListener('selectionchange', handleSelectionChange);
+    return () => {
+      document.removeEventListener('selectionchange', handleSelectionChange);
+    };
+  }, [ascensionMode, selectedGospelDate, tagPickerOpen, quickCreateModal.open, activeTranslation, customVerses]);
+
   // Selected Verse Click Handlers
   const handleVerseClick = (e, verseNum) => {
     e.stopPropagation(); // Prevent bubbling up to the container's deselect handler
+    // Ignore clicks resulting from dragging a text selection for phrase tagging
+    const sel = typeof window !== 'undefined' ? window.getSelection() : null;
+    if (sel && !sel.isCollapsed && sel.toString().trim().length >= 2) {
+      return;
+    }
     let newSelection = [];
     
     if (e.shiftKey && activeSelectedVerses.length > 0) {
@@ -565,6 +676,10 @@ export default function Reader() {
   };
 
   const clearSelectedVerse = () => {
+    const sel = typeof window !== 'undefined' ? window.getSelection() : null;
+    if (sel && !sel.isCollapsed && sel.toString().trim().length >= 2) {
+      return;
+    }
     setActiveSelectedVerses([]);
     setNewNoteVerse('');
     setNoteScope('chapter');
@@ -1048,6 +1163,20 @@ export default function Reader() {
     return map;
   }, [chapterWikiLinks, wikiEntityById]);
 
+  const versePhraseLinksMap = useMemo(() => {
+    const map = new Map();
+    chapterWikiLinks.forEach((link) => {
+      if (link.linkType !== 'phrase' || !link.phrase) return;
+      const entity = wikiEntityById.get(link.entityId);
+      if (!entity) return;
+      parseVerseRange(link.verse).forEach((vNum) => {
+        if (!map.has(vNum)) map.set(vNum, []);
+        map.get(vNum).push({ link, entity });
+      });
+    });
+    return map;
+  }, [chapterWikiLinks, wikiEntityById]);
+
   const selectedVerseWikiLinks = useMemo(() => {
     if (activeSelectedVerses.length === 0) return [];
     const selectedSet = new Set(activeSelectedVerses.map(String));
@@ -1055,6 +1184,22 @@ export default function Reader() {
       parseVerseRange(link.verse).some((v) => selectedSet.has(String(v)))
     );
   }, [chapterWikiLinks, activeSelectedVerses]);
+
+  const selectedVerseOnlyWikiLinks = useMemo(() => {
+    return selectedVerseWikiLinks.filter((link) => link.linkType !== 'phrase');
+  }, [selectedVerseWikiLinks]);
+
+  const activePhrasePickerLinks = useMemo(() => {
+    if (!phraseTagTarget) return [];
+    const targetPhrase = phraseTagTarget.phrase.toLowerCase();
+    return chapterWikiLinks.filter(
+      (link) =>
+        link.linkType === 'phrase' &&
+        String(link.verse) === String(phraseTagTarget.verseNum) &&
+        (link.phrase || '').toLowerCase() === targetPhrase &&
+        (link.occurrenceIndex ?? 0) === (phraseTagTarget.occurrenceIndex ?? 0)
+    );
+  }, [chapterWikiLinks, phraseTagTarget]);
 
   const activePeekEntity = peekEntityId ? wikiEntityById.get(peekEntityId) || null : null;
 
@@ -1069,24 +1214,41 @@ export default function Reader() {
       setQuickCreateModal({
         open: true,
         initialName: prettyName,
-        autoLinkSelectedVerse: false
+        autoLinkSelectedVerse: false,
+        phraseTarget: null
       });
     }
   };
 
-  const handleToggleVerseWikiEntity = async (entity, existingLink, noteText) => {
-    if (!activeBook || !activeChapter || activeSelectedVerses.length === 0) return;
+  const handleToggleTagPickerEntity = async (entity, existingLink, noteText) => {
+    if (!activeBook || !activeChapter) return;
     if (existingLink) {
       await unlinkEntityLink(existingLink.id);
-    } else {
-      await linkVerseToEntity({
+      return;
+    }
+
+    if (phraseTagTarget) {
+      await linkPhraseToEntity({
         entityId: entity.id,
         bookId: activeBook.id,
         chapter: String(activeChapter),
-        verse: formatVerseRange(activeSelectedVerses),
+        verse: String(phraseTagTarget.verseNum),
+        phrase: phraseTagTarget.phrase,
+        occurrenceIndex: phraseTagTarget.occurrenceIndex,
+        translation: phraseTagTarget.translation,
         note: noteText || ''
       });
+      return;
     }
+
+    if (activeSelectedVerses.length === 0) return;
+    await linkVerseToEntity({
+      entityId: entity.id,
+      bookId: activeBook.id,
+      chapter: String(activeChapter),
+      verse: formatVerseRange(activeSelectedVerses),
+      note: noteText || ''
+    });
   };
 
   // Ascension Press Bible URL generator
@@ -2244,6 +2406,7 @@ export default function Reader() {
 
                   {!loading && !error && (
                     <div 
+                      ref={scriptureTextRef}
                       onClick={clearSelectedVerse}
                       style={{
                         fontFamily: 'var(--font-serif)',
@@ -2265,6 +2428,7 @@ export default function Reader() {
                           const hasNote = versesWithNotes.includes(verseNum);
                           const isFav = favoritedVerses.includes(verseNum);
                           const verseWikiTags = verseWikiTagsMap.get(verseNum) || [];
+                          const versePhraseLinks = versePhraseLinksMap.get(verseNum) || [];
                           const hasWikiTag = verseWikiTags.length > 0;
                           const isGospelVerse = Boolean(gospelVersesInCurrentChapter?.has(verseNum));
                           const hasGospelInChapter = Boolean(gospelVersesInCurrentChapter && gospelVersesInCurrentChapter.size > 0);
@@ -2293,7 +2457,7 @@ export default function Reader() {
 
                           if (parts.length > 1) {
                             return (
-                              <span key={verseNum} style={{ display: 'inline' }}>
+                              <span key={verseNum} data-verse-num={verseNum} style={{ display: 'inline' }}>
                                 {parts.map((part, idx) => {
                                   if (part.startsWith('[HEADING]')) {
                                     const content = part.replace('[HEADING]', '').replace('[/HEADING]', '');
@@ -2313,10 +2477,11 @@ export default function Reader() {
                                   } else if (part.startsWith('[POETRY_INDENT]')) {
                                     const content = part.replace('[POETRY_INDENT]', '').replace('[/POETRY_INDENT]', '');
                                     return (
-                                      <span key={idx} style={{ display: 'block', paddingLeft: '48px', fontStyle: 'italic', margin: '6px 0', color: '#E2DCD2' }}>
+                                      <span key={idx} data-verse-text={verseNum} style={{ display: 'block', paddingLeft: '48px', fontStyle: 'italic', margin: '6px 0', color: '#E2DCD2' }}>
                                         <WikiVerseText
                                           text={content}
                                           matcher={wikiEntityMatcher}
+                                          phraseLinks={versePhraseLinks}
                                           enabled={wikiLinksEnabled && !distractionFree}
                                           onEntityClick={(entity) => setPeekEntityId(entity.id)}
                                         />
@@ -2325,10 +2490,11 @@ export default function Reader() {
                                   } else if (part.startsWith('[POETRY]')) {
                                     const content = part.replace('[POETRY]', '').replace('[/POETRY]', '');
                                     return (
-                                      <span key={idx} style={{ display: 'block', paddingLeft: '24px', fontStyle: 'italic', margin: '6px 0', color: '#E2DCD2' }}>
+                                      <span key={idx} data-verse-text={verseNum} style={{ display: 'block', paddingLeft: '24px', fontStyle: 'italic', margin: '6px 0', color: '#E2DCD2' }}>
                                         <WikiVerseText
                                           text={content}
                                           matcher={wikiEntityMatcher}
+                                          phraseLinks={versePhraseLinks}
                                           enabled={wikiLinksEnabled && !distractionFree}
                                           onEntityClick={(entity) => setPeekEntityId(entity.id)}
                                         />
@@ -2340,6 +2506,7 @@ export default function Reader() {
                                       <span 
                                         key={idx}
                                         id={`verse-${verseNum}`}
+                                        data-verse-num={verseNum}
                                         onClick={(e) => handleVerseClick(e, verseNum)}
                                         style={{ 
                                           marginRight: '8px',
@@ -2376,12 +2543,15 @@ export default function Reader() {
                                             )}
                                           </sup>
                                         )}
-                                        <WikiVerseText
-                                          text={part.trim()}
-                                          matcher={wikiEntityMatcher}
-                                          enabled={wikiLinksEnabled && !distractionFree}
-                                          onEntityClick={(entity) => setPeekEntityId(entity.id)}
-                                        />
+                                        <span data-verse-text={verseNum}>
+                                          <WikiVerseText
+                                            text={part.trim()}
+                                            matcher={wikiEntityMatcher}
+                                            phraseLinks={versePhraseLinks}
+                                            enabled={wikiLinksEnabled && !distractionFree}
+                                            onEntityClick={(entity) => setPeekEntityId(entity.id)}
+                                          />
+                                        </span>
                                       </span>
                                     );
                                   }
@@ -2394,6 +2564,7 @@ export default function Reader() {
                             <span 
                               key={verseNum} 
                               id={`verse-${verseNum}`}
+                              data-verse-num={verseNum}
                               onClick={(e) => handleVerseClick(e, verseNum)}
                               style={{ 
                                 marginRight: '8px',
@@ -2428,12 +2599,15 @@ export default function Reader() {
                                   </span>
                                 )}
                               </sup>
-                              <WikiVerseText
-                                text={text}
-                                matcher={wikiEntityMatcher}
-                                enabled={wikiLinksEnabled && !distractionFree}
-                                onEntityClick={(entity) => setPeekEntityId(entity.id)}
-                              />
+                              <span data-verse-text={verseNum}>
+                                <WikiVerseText
+                                  text={text}
+                                  matcher={wikiEntityMatcher}
+                                  phraseLinks={versePhraseLinks}
+                                  enabled={wikiLinksEnabled && !distractionFree}
+                                  onEntityClick={(entity) => setPeekEntityId(entity.id)}
+                                />
+                              </span>
                             </span>
                           );
                         })
@@ -2445,6 +2619,7 @@ export default function Reader() {
                           const hasNote = versesWithNotes.includes(verseNum);
                           const isFav = favoritedVerses.includes(verseNum);
                           const verseWikiTags = verseWikiTagsMap.get(verseNum) || [];
+                          const versePhraseLinks = versePhraseLinksMap.get(verseNum) || [];
                           const hasWikiTag = verseWikiTags.length > 0;
                           const isGospelVerse = Boolean(gospelVersesInCurrentChapter?.has(verseNum));
                           const hasGospelInChapter = Boolean(gospelVersesInCurrentChapter && gospelVersesInCurrentChapter.size > 0);
@@ -2475,6 +2650,7 @@ export default function Reader() {
                             <span 
                               key={verseNum} 
                               id={`verse-${verseNum}`}
+                              data-verse-num={verseNum}
                               onClick={(e) => handleVerseClick(e, verseNum)}
                               style={{ 
                                 marginRight: '8px',
@@ -2509,12 +2685,15 @@ export default function Reader() {
                                   </span>
                                 )}
                               </sup>
-                              <WikiVerseText
-                                text={cleanText}
-                                matcher={wikiEntityMatcher}
-                                enabled={wikiLinksEnabled && !distractionFree}
-                                onEntityClick={(entity) => setPeekEntityId(entity.id)}
-                              />
+                              <span data-verse-text={verseNum}>
+                                <WikiVerseText
+                                  text={cleanText}
+                                  matcher={wikiEntityMatcher}
+                                  phraseLinks={versePhraseLinks}
+                                  enabled={wikiLinksEnabled && !distractionFree}
+                                  onEntityClick={(entity) => setPeekEntityId(entity.id)}
+                                />
+                              </span>
                             </span>
                           );
                         })
@@ -2564,6 +2743,85 @@ export default function Reader() {
             </div>
           )}
         </div>
+
+        {/* Floating Phrase-Selection Action Bar */}
+        {selectedPhrase && !distractionFree && (!ascensionMode || selectedGospelDate) && (
+          <div
+            role="region"
+            aria-label="Tag selected scripture phrase"
+            className="glass-panel fade-in"
+            style={{
+              position: 'absolute',
+              bottom: '18px',
+              left: '50%',
+              transform: 'translateX(-50%)',
+              zIndex: 30,
+              maxWidth: 'min(540px, calc(100% - 24px))',
+              width: 'max-content',
+              padding: '10px 14px',
+              background: 'rgba(13, 18, 24, 0.96)',
+              border: '1px solid rgba(229, 193, 88, 0.45)',
+              boxShadow: '0 12px 36px rgba(0, 0, 0, 0.75)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '10px',
+              flexWrap: 'wrap',
+              justifyContent: 'center'
+            }}
+          >
+            <div style={{ minWidth: 0, maxWidth: '250px' }}>
+              <div style={{ fontSize: '10px', color: 'var(--color-sacred-gold)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                {activeBook.name} {activeChapter}:{selectedPhrase.verseNum}
+              </div>
+              <div
+                style={{
+                  fontSize: '12.5px',
+                  fontFamily: 'var(--font-serif)',
+                  fontStyle: 'italic',
+                  color: '#ECE8E1',
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis'
+                }}
+              >
+                &ldquo;{selectedPhrase.phrase}&rdquo;
+              </div>
+            </div>
+
+            <button
+              type="button"
+              className="btn btn-primary"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                setPhraseTagTarget(selectedPhrase);
+                setTagPickerOpen(true);
+              }}
+              style={{ padding: '7px 14px', fontSize: '12px', whiteSpace: 'nowrap' }}
+            >
+              🏷️ Link Phrase to Wiki
+            </button>
+
+            <button
+              type="button"
+              aria-label="Clear phrase selection"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                setSelectedPhrase(null);
+                window.getSelection()?.removeAllRanges();
+              }}
+              style={{
+                background: 'none',
+                border: 'none',
+                color: 'var(--text-slate)',
+                fontSize: '15px',
+                cursor: 'pointer',
+                padding: '4px 6px'
+              }}
+            >
+              ✕
+            </button>
+          </div>
+        )}
 
       </main>
 
@@ -3028,8 +3286,10 @@ export default function Reader() {
                   {/* Note Body Text */}
                   {isEditing ? (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }} onClick={(e) => e.stopPropagation()}>
-                      <textarea
+                      <WikiHashtagTextarea
                         className="input-field"
+                        entities={wikiEntities}
+                        menuPosition="above"
                         value={editingText}
                         onChange={(e) => setEditingText(e.target.value)}
                         style={{ minHeight: '80px', fontSize: '13px', resize: 'vertical' }}
@@ -3151,7 +3411,10 @@ export default function Reader() {
                 <>
                   <button
                     type="button"
-                    onClick={() => setTagPickerOpen(true)}
+                    onClick={() => {
+                      setPhraseTagTarget(null);
+                      setTagPickerOpen(true);
+                    }}
                     style={{
                       background: selectedVerseWikiLinks.length > 0
                         ? 'rgba(192, 132, 252, 0.24)'
@@ -3296,16 +3559,18 @@ export default function Reader() {
               </div>
             )}
 
-            <textarea
+            <WikiHashtagTextarea
               className="input-field"
+              entities={wikiEntities}
+              menuPosition="above"
               placeholder={
                 noteScope === 'gospel'
-                  ? `Write Gospel reflection for ${gospelLiturgicalInfo?.celebrationTitle || 'Today\'s Gospel'} (${gospelLiturgicalInfo?.gospel?.citation || selectedGospelDate})...`
+                  ? `Write Gospel reflection for ${gospelLiturgicalInfo?.celebrationTitle || 'Today\'s Gospel'} (${gospelLiturgicalInfo?.gospel?.citation || selectedGospelDate})... (type # for wiki tags)`
                   : noteScope === 'day' 
-                    ? `Write Episode reflection for Day ${selectedPodcastDay || matchingDays[0]}...` 
+                    ? `Write Episode reflection for Day ${selectedPodcastDay || matchingDays[0]}... (type # for wiki tags)` 
                     : noteScope === 'chapter' 
-                      ? `Write Chapter note for ${activeBook.name} ${activeChapter}...` 
-                      : `Write Verse reflection for ${activeBook.name} ${activeChapter}${newNoteVerse ? `:${newNoteVerse}` : ''}...`
+                      ? `Write Chapter note for ${activeBook.name} ${activeChapter}... (type # for wiki tags)` 
+                      : `Write Verse reflection for ${activeBook.name} ${activeChapter}${newNoteVerse ? `:${newNoteVerse}` : ''}... (type # for wiki tags)`
               }
               value={newNoteText}
               onChange={(e) => setNewNoteText(e.target.value)}
@@ -3350,16 +3615,23 @@ export default function Reader() {
         open={tagPickerOpen}
         bookName={activeBook.name}
         chapter={activeChapter}
-        verseRange={formatVerseRange(activeSelectedVerses)}
+        verseRange={phraseTagTarget ? String(phraseTagTarget.verseNum) : formatVerseRange(activeSelectedVerses)}
+        phrase={phraseTagTarget ? phraseTagTarget.phrase : null}
         entities={wikiEntities}
-        activeLinks={selectedVerseWikiLinks}
-        onClose={() => setTagPickerOpen(false)}
-        onToggleEntity={handleToggleVerseWikiEntity}
+        activeLinks={phraseTagTarget ? activePhrasePickerLinks : selectedVerseOnlyWikiLinks}
+        onClose={() => {
+          setTagPickerOpen(false);
+          setPhraseTagTarget(null);
+        }}
+        onToggleEntity={handleToggleTagPickerEntity}
         onRequestCreateNew={(initialName) => {
+          const capturedPhrase = phraseTagTarget;
+          setPhraseTagTarget(null);
           setQuickCreateModal({
             open: true,
             initialName: initialName || '',
-            autoLinkSelectedVerse: true
+            autoLinkSelectedVerse: !capturedPhrase,
+            phraseTarget: capturedPhrase || null
           });
         }}
       />
@@ -3367,12 +3639,31 @@ export default function Reader() {
       <WikiQuickCreateModal
         open={quickCreateModal.open}
         initialName={quickCreateModal.initialName}
+        entities={wikiEntities}
         onClose={() =>
-          setQuickCreateModal({ open: false, initialName: '', autoLinkSelectedVerse: false })
+          setQuickCreateModal({
+            open: false,
+            initialName: '',
+            autoLinkSelectedVerse: false,
+            phraseTarget: null
+          })
         }
         onCreate={async (data) => {
           const created = await createWikiEntity(data);
-          if (
+          if (created && quickCreateModal.phraseTarget) {
+            await linkPhraseToEntity({
+              entityId: created.id,
+              bookId: activeBook.id,
+              chapter: String(activeChapter),
+              verse: String(quickCreateModal.phraseTarget.verseNum),
+              phrase: quickCreateModal.phraseTarget.phrase,
+              occurrenceIndex: quickCreateModal.phraseTarget.occurrenceIndex,
+              translation: quickCreateModal.phraseTarget.translation,
+              note: ''
+            });
+            setSelectedPhrase(null);
+            window.getSelection()?.removeAllRanges();
+          } else if (
             created &&
             quickCreateModal.autoLinkSelectedVerse &&
             activeSelectedVerses.length > 0
