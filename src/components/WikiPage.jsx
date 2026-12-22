@@ -6,10 +6,11 @@ import { useAuth } from '../context/AuthContext';
 import { BIBLE_BOOKS } from '../data/books';
 import { WIKI_CATEGORIES, getCategoryMeta } from '../data/wikiCategories';
 import { useWiki } from '../hooks/useWiki';
-import { extractHashtags, slugifyWikiTag } from '../utils/wikiMatcher';
+import { extractHashtags, slugifyWikiTag, findPhraseRangeInText } from '../utils/wikiMatcher';
 import { parseVerseRange, resolvePassageVerses } from '../utils/scriptureResolver';
 import WikiMarkdown, { HashtagText } from './WikiMarkdown';
 import WikiQuickCreateModal from './WikiQuickCreateModal';
+import WikiHashtagTextarea from './WikiHashtagTextarea';
 
 function formatDate(ms) {
   if (!ms) return '';
@@ -29,6 +30,7 @@ export default function WikiPage() {
   const navigate = useNavigate();
   const { currentUser } = useAuth();
   const {
+    entities,
     entityBySlug,
     linksByEntityId,
     loading,
@@ -346,6 +348,7 @@ export default function WikiPage() {
         <WikiQuickCreateModal
           open={createTargetName !== null}
           initialName={createTargetName || ''}
+          entities={entities}
           onClose={() => setCreateTargetName(null)}
           onCreate={async (data) => {
             const created = await createEntity(data);
@@ -539,11 +542,13 @@ export default function WikiPage() {
                 <label className="input-label">
                   Study Notes{' '}
                   <span style={{ textTransform: 'none', color: 'var(--text-dim)' }}>
-                    (supports ## headings, **bold**, *italic*, - lists, &gt; quotes, and #slug links)
+                    (supports ## headings, **bold**, *italic*, - lists, &gt; quotes, and #slug autocomplete)
                   </span>
                 </label>
-                <textarea
+                <WikiHashtagTextarea
                   className="input-field"
+                  entities={entities}
+                  menuPosition="below"
                   value={editNotes}
                   onChange={(e) => setEditNotes(e.target.value)}
                   style={{ minHeight: '200px', resize: 'vertical', lineHeight: 1.6 }}
@@ -848,6 +853,23 @@ export default function WikiPage() {
                         >
                           {item.bookName} {item.chapter}:{item.verse}
                         </span>
+                        {item.linkType === 'phrase' && item.phrase && (
+                          <span
+                            style={{
+                              fontSize: '10px',
+                              padding: '2px 8px',
+                              borderRadius: '10px',
+                              background: `${catMeta.color}22`,
+                              color: catMeta.color,
+                              border: `1px solid ${catMeta.color}55`,
+                              fontWeight: 700,
+                              textTransform: 'uppercase',
+                              letterSpacing: '0.04em'
+                            }}
+                          >
+                            🏷️ Phrase Link
+                          </span>
+                        )}
                         {item.translation && (
                           <span
                             style={{
@@ -919,6 +941,26 @@ export default function WikiPage() {
                       </div>
                     </div>
 
+                    {/* Tagged Phrase Quote Callout (for phrase-level links) */}
+                    {item.linkType === 'phrase' && item.phrase && (
+                      <div
+                        style={{
+                          fontSize: '13.5px',
+                          fontFamily: 'var(--font-serif)',
+                          fontStyle: 'italic',
+                          color: '#FFFFFF',
+                          padding: '6px 12px',
+                          marginBottom: '10px',
+                          borderRadius: '6px',
+                          background: `${catMeta.color}18`,
+                          border: `1px solid ${catMeta.color}40`,
+                          display: 'inline-block'
+                        }}
+                      >
+                        &ldquo;{item.phrase}&rdquo;
+                      </div>
+                    )}
+
                     {/* Quoted Scripture Text */}
                     {item.versesList.length > 0 && (
                       <div
@@ -933,14 +975,39 @@ export default function WikiPage() {
                           marginBottom: item.note || isEditingNote ? '10px' : '0'
                         }}
                       >
-                        {item.versesList.map((v) => (
-                          <span key={v.num} style={{ marginRight: '6px' }}>
-                            <sup style={{ color: 'var(--color-sacred-gold)', fontFamily: 'var(--font-sans)', fontSize: '0.65em', marginRight: '3px' }}>
-                              {v.num}
-                            </sup>
-                            {v.text}
-                          </span>
-                        ))}
+                        {item.versesList.map((v) => {
+                          const phraseRange =
+                            item.linkType === 'phrase' && item.phrase
+                              ? findPhraseRangeInText(v.text, item.phrase, item.occurrenceIndex || 0)
+                              : null;
+
+                          return (
+                            <span key={v.num} style={{ marginRight: '6px' }}>
+                              <sup style={{ color: 'var(--color-sacred-gold)', fontFamily: 'var(--font-sans)', fontSize: '0.65em', marginRight: '3px' }}>
+                                {v.num}
+                              </sup>
+                              {phraseRange ? (
+                                <>
+                                  {v.text.slice(0, phraseRange.start)}
+                                  <mark
+                                    style={{
+                                      background: `${catMeta.color}30`,
+                                      color: '#FFFFFF',
+                                      borderBottom: `2px solid ${catMeta.color}`,
+                                      borderRadius: '3px',
+                                      padding: '0 3px'
+                                    }}
+                                  >
+                                    {v.text.slice(phraseRange.start, phraseRange.end)}
+                                  </mark>
+                                  {v.text.slice(phraseRange.end)}
+                                </>
+                              ) : (
+                                v.text
+                              )}
+                            </span>
+                          );
+                        })}
                       </div>
                     )}
 
@@ -1076,6 +1143,7 @@ export default function WikiPage() {
       <WikiQuickCreateModal
         open={createTargetName !== null}
         initialName={createTargetName || ''}
+        entities={entities}
         onClose={() => setCreateTargetName(null)}
         onCreate={async (data) => {
           const created = await createEntity(data);

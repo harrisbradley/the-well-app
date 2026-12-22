@@ -185,3 +185,136 @@ export function tokenizeVerseWithEntities(text, matcher) {
 
   return tokens;
 }
+
+/**
+ * Find the character range [start, end] for a manually tagged phrase inside a verse.
+ * Matches case-insensitively so `occurrenceIndex` stays consistent with Reader selection
+ * counting even when sentence-start capitalization differs.
+ */
+export function findPhraseRangeInText(text, phrase, occurrenceIndex = 0) {
+  if (!text || !phrase) return null;
+  const haystack = String(text).toLowerCase();
+  const needle = String(phrase).trim().toLowerCase();
+  if (!needle) return null;
+
+  const matches = [];
+  let pos = 0;
+  while (pos <= haystack.length - needle.length) {
+    const found = haystack.indexOf(needle, pos);
+    if (found === -1) break;
+    matches.push({ start: found, end: found + needle.length });
+    pos = found + needle.length;
+  }
+
+  if (matches.length === 0) return null;
+
+  const idx = Number.isInteger(occurrenceIndex) && occurrenceIndex >= 0 ? occurrenceIndex : 0;
+  return matches[idx] || matches[0];
+}
+
+/**
+ * Tokenize a verse into manually tagged phrase highlights (highest priority)
+ * and auto-linked wiki entity spans on the remaining plain-text segments.
+ * Prevents nested interactive buttons and merges multiple entities tagged to
+ * the exact same phrase span.
+ */
+export function tokenizeVerseWithPhrasesAndEntities(
+  text,
+  phraseLinks = [],
+  matcher = null,
+  autoLinkEnabled = true
+) {
+  if (!text) return [];
+  const str = String(text);
+
+  // 1. Resolve all phrase spans and group links sharing identical [start, end]
+  const spanMap = new Map();
+  if (Array.isArray(phraseLinks)) {
+    for (const entry of phraseLinks) {
+      if (!entry?.link?.phrase || !entry?.entity) continue;
+      const range = findPhraseRangeInText(str, entry.link.phrase, entry.link.occurrenceIndex || 0);
+      if (!range) continue;
+
+      const key = `${range.start}:${range.end}`;
+      if (!spanMap.has(key)) {
+        spanMap.set(key, {
+          start: range.start,
+          end: range.end,
+          links: [entry]
+        });
+      } else {
+        const group = spanMap.get(key);
+        if (!group.links.some((existing) => existing.link.id === entry.link.id)) {
+          group.links.push(entry);
+        }
+      }
+    }
+  }
+
+  // Sort by start ascending, then longest span first, dropping partial overlaps
+  const sortedSpans = Array.from(spanMap.values()).sort((a, b) => {
+    if (a.start !== b.start) return a.start - b.start;
+    return (b.end - b.start) - (a.end - a.start);
+  });
+
+  const resolvedSpans = [];
+  let cursor = 0;
+  for (const span of sortedSpans) {
+    if (span.start < cursor) continue;
+    resolvedSpans.push(span);
+    cursor = span.end;
+  }
+
+  // 2. Interleave phrase tokens with auto-linked entity tokens on plain gaps
+  const tokens = [];
+  let pos = 0;
+
+  const pushGap = (gapText) => {
+    if (!gapText) return;
+    if (autoLinkEnabled && matcher) {
+      tokens.push(...tokenizeVerseWithEntities(gapText, matcher));
+    } else {
+      tokens.push({ type: 'text', value: gapText });
+    }
+  };
+
+  for (const span of resolvedSpans) {
+    if (span.start > pos) {
+      pushGap(str.slice(pos, span.start));
+    }
+    tokens.push({
+      type: 'phrase',
+      value: str.slice(span.start, span.end),
+      links: span.links
+    });
+    pos = span.end;
+  }
+
+  if (pos < str.length) {
+    pushGap(str.slice(pos));
+  }
+
+  return tokens;
+}
+
+/**
+ * Inspect text before the caret to determine if the user is currently typing a #tag.
+ * Returns { query, startIndex, endIndex } or null.
+ */
+export function getActiveHashtagQuery(text, cursorPos) {
+  if (typeof text !== 'string' || typeof cursorPos !== 'number' || cursorPos < 1) {
+    return null;
+  }
+  const beforeCursor = text.slice(0, cursorPos);
+  const match = beforeCursor.match(/(^|[\s([{"'])#([a-zA-Z0-9-]*)$/);
+  if (!match) return null;
+
+  const prefixLen = match[1].length;
+  const startIndex = match.index + prefixLen;
+  return {
+    query: match[2],
+    startIndex,
+    endIndex: cursorPos
+  };
+}
+

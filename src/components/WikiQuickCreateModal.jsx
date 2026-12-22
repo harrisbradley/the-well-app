@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useId } from 'react';
 import { WIKI_CATEGORIES, getCategoryMeta } from '../data/wikiCategories';
 import { slugifyWikiTag } from '../utils/wikiMatcher';
+import WikiHashtagTextarea from './WikiHashtagTextarea';
 
 /**
  * Fast native modal <dialog> for creating a new Wiki entry from the Reader or Directory.
@@ -9,6 +10,7 @@ export default function WikiQuickCreateModal({
   open,
   initialName = '',
   initialCategory = 'person',
+  entities = [],
   onClose,
   onCreate
 }) {
@@ -276,9 +278,11 @@ export default function WikiQuickCreateModal({
             <label className="input-label" htmlFor={`${titleId}-notes`}>
               Study Notes <span style={{ textTransform: 'none', color: 'var(--text-dim)' }}>(light Markdown &amp; #tags supported)</span>
             </label>
-            <textarea
+            <WikiHashtagTextarea
               id={`${titleId}-notes`}
               className="input-field"
+              entities={entities}
+              menuPosition="above"
               placeholder="Optional notes, typology, or cross-links like #covenant..."
               value={notes}
               onChange={(e) => setNotes(e.target.value)}

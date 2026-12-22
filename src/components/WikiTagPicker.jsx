@@ -11,6 +11,7 @@ export default function WikiTagPicker({
   bookName,
   chapter,
   verseRange,
+  phrase = null,
   entities,
   activeLinks = [],
   onClose,
@@ -148,11 +149,29 @@ export default function WikiTagPicker({
                 margin: 0
               }}
             >
-              Tag Scripture Passage
+              {phrase ? 'Tag Scripture Phrase' : 'Tag Scripture Passage'}
             </h1>
             <p style={{ fontSize: '12px', color: 'var(--text-slate)', marginTop: '3px' }}>
               📖 {bookName} {chapter}:{verseRange}
             </p>
+            {phrase && (
+              <p
+                style={{
+                  marginTop: '8px',
+                  padding: '6px 10px',
+                  borderRadius: '6px',
+                  background: 'rgba(229, 193, 88, 0.1)',
+                  borderLeft: '3px solid var(--color-sacred-gold)',
+                  fontFamily: 'var(--font-serif)',
+                  fontStyle: 'italic',
+                  fontSize: '13.5px',
+                  color: '#ECE8E1',
+                  lineHeight: 1.45
+                }}
+              >
+                &ldquo;{phrase}&rdquo;
+              </p>
+            )}
           </div>
           <button
             type="button"
@@ -216,8 +235,8 @@ export default function WikiTagPicker({
           }}
         >
           {trimmedSearch
-            ? `+ Create new Wiki entry "${trimmedSearch}" (#${suggestedSlug || 'entry'}) & tag this passage`
-            : '+ Create new Wiki entry & tag this passage'}
+            ? `+ Create new Wiki entry "${trimmedSearch}" (#${suggestedSlug || 'entry'}) & tag this ${phrase ? 'phrase' : 'passage'}`
+            : `+ Create new Wiki entry & tag this ${phrase ? 'phrase' : 'passage'}`}
         </button>
 
         {/* Entities Checklist */}
