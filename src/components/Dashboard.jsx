@@ -167,6 +167,20 @@ export default function Dashboard() {
             <div 
               className="glass-panel-interactive" 
               style={{ padding: '24px' }}
+              onClick={() => navigate('/wiki')}
+            >
+              <h3 style={{ color: 'var(--color-sacred-gold)', marginBottom: '12px', fontSize: '18px', fontFamily: 'var(--font-serif)' }}>
+                Scripture Wiki
+              </h3>
+              <p style={{ fontSize: '13px', color: 'var(--text-slate)', marginBottom: '16px' }}>
+                Build your personal Catholic wiki of biblical people, places, events, and themes linked via #tags.
+              </p>
+              <span style={{ fontSize: '12px', color: 'var(--color-sacred-gold)', fontWeight: 600 }}>EXPLORE WIKI →</span>
+            </div>
+
+            <div 
+              className="glass-panel-interactive" 
+              style={{ padding: '24px' }}
               onClick={() => window.open('/widget?mode=gospel', '_blank')}
             >
               <h3 style={{ color: 'var(--color-sacred-gold)', marginBottom: '12px', fontSize: '18px', fontFamily: 'var(--font-serif)' }}>

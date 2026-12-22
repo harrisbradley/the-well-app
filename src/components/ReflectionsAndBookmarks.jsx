@@ -14,6 +14,10 @@ import { useAuth } from '../context/AuthContext';
 import { BIBLE_BOOKS } from '../data/books';
 import { getDaysForVerse, getReadingsForDay } from '../data/planHelper';
 import { getVersesFromCitation } from '../data/liturgicalHelper';
+import { useWiki } from '../hooks/useWiki';
+import { extractHashtags } from '../utils/wikiMatcher';
+import { HashtagText } from './WikiMarkdown';
+import WikiQuickCreateModal from './WikiQuickCreateModal';
 
 const LITURGICAL_COLOR_MAP = {
   green: '#2D6A4F',
@@ -102,6 +106,22 @@ export default function ReflectionsAndBookmarks() {
   const [editingNoteId, setEditingNoteId] = useState(null);
   const [editingText, setEditingText] = useState('');
   const [savingNoteId, setSavingNoteId] = useState(null);
+
+  // Wiki integration for clickable #tags
+  const { entityBySlug: wikiEntityBySlug, createEntity: createWikiEntity } = useWiki();
+  const [createWikiName, setCreateWikiName] = useState(null);
+
+  const handleWikiTagClick = (matchedEntity, clickedSlug) => {
+    if (matchedEntity) {
+      navigate(`/wiki/${matchedEntity.slug}`);
+    } else if (clickedSlug) {
+      const prettyName = clickedSlug
+        .split('-')
+        .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : ''))
+        .join(' ');
+      setCreateWikiName(prettyName);
+    }
+  };
 
   // Sync tab selection with URL parameter
   const handleViewModeChange = (mode) => {
@@ -458,6 +478,7 @@ export default function ReflectionsAndBookmarks() {
     try {
       await updateDoc(doc(db, 'notes', noteId), {
         text: editingText.trim(),
+        tags: extractHashtags(editingText),
         updatedAt: Date.now()
       });
       setEditingNoteId(null);
@@ -570,6 +591,22 @@ export default function ReflectionsAndBookmarks() {
               }}
             >
               Open Reader →
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('/wiki')}
+              style={{
+                background: 'rgba(255, 255, 255, 0.05)',
+                border: '1px solid rgba(229, 193, 88, 0.2)',
+                borderRadius: '6px',
+                padding: '6px 12px',
+                color: 'var(--color-sacred-gold)',
+                fontSize: '12px',
+                fontWeight: 600,
+                cursor: 'pointer'
+              }}
+            >
+              📚 Wiki
             </button>
             <button
               type="button"
@@ -1230,7 +1267,11 @@ export default function ReflectionsAndBookmarks() {
                           margin: 0
                         }}
                       >
-                        {item.text}
+                        <HashtagText
+                          text={item.text}
+                          entityBySlug={wikiEntityBySlug}
+                          onTagClick={handleWikiTagClick}
+                        />
                       </p>
                     )
                   )}
@@ -1327,6 +1368,19 @@ export default function ReflectionsAndBookmarks() {
           </div>
         )}
       </main>
+
+      <WikiQuickCreateModal
+        open={createWikiName !== null}
+        initialName={createWikiName || ''}
+        onClose={() => setCreateWikiName(null)}
+        onCreate={async (data) => {
+          const created = await createWikiEntity(data);
+          if (created?.slug) {
+            navigate(`/wiki/${created.slug}`);
+          }
+          return created;
+        }}
+      />
     </div>
   );
 }
