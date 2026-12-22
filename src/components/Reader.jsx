@@ -1288,183 +1288,192 @@ export default function Reader() {
         {/* Reading Header Toolbar */}
         {!distractionFree && (
           <header style={{
-            minHeight: isMobile ? 'auto' : '64px',
+            minHeight: isMobile ? 'auto' : '58px',
             borderBottom: '1px solid rgba(229, 193, 88, 0.12)',
-            padding: isMobile ? '10px 14px' : '0 24px',
+            padding: isMobile ? '10px 14px' : '10px 20px',
             display: 'flex',
-            flexDirection: isMobile ? 'column' : 'row',
-            alignItems: isMobile ? 'stretch' : 'center',
+            flexWrap: 'wrap',
+            alignItems: 'center',
             justifyContent: 'space-between',
-            gap: isMobile ? '10px' : '16px',
+            gap: isMobile ? '10px' : '10px 16px',
             background: 'var(--bg-glass)',
             backdropFilter: 'blur(10px)',
             zIndex: 4,
           }}>
-            {/* Top Bar: Book Navigation & Title & Notes Toggle */}
+            {/* Left Group: Books Toggle & Active Reference */}
             <div style={{
               display: 'flex',
               alignItems: 'center',
-              justifyContent: 'space-between',
-              width: '100%',
               gap: '8px',
+              flexShrink: 0,
+              maxWidth: '100%',
+              minWidth: 0,
             }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', overflow: 'hidden' }}>
-                <button
-                  onClick={toggleSidebar}
-                  title="Toggle Books Sidebar"
-                  style={{
-                    background: sidebarOpen ? 'var(--color-sacred-gold)' : 'rgba(255,255,255,0.05)',
-                    border: '1px solid rgba(229, 193, 88, 0.3)',
-                    borderRadius: '6px',
-                    padding: isMobile ? '6px 10px' : '8px 12px',
-                    color: sidebarOpen ? 'var(--bg-midnight)' : 'var(--color-sacred-gold)',
+              <button
+                onClick={toggleSidebar}
+                title="Toggle Books Sidebar"
+                style={{
+                  background: sidebarOpen ? 'var(--color-sacred-gold)' : 'rgba(255,255,255,0.05)',
+                  border: '1px solid rgba(229, 193, 88, 0.3)',
+                  borderRadius: '6px',
+                  padding: isMobile ? '6px 10px' : '6px 10px',
+                  color: sidebarOpen ? 'var(--bg-midnight)' : 'var(--color-sacred-gold)',
+                  fontWeight: 600,
+                  fontSize: '12px',
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                  flexShrink: 0,
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                📖 <span style={{ display: isMobile ? 'none' : 'inline' }}>Books</span>
+              </button>
+
+              <h2 
+                onClick={() => isMobile && toggleSidebar()}
+                style={{
+                  fontFamily: 'var(--font-serif)',
+                  fontSize: isMobile ? '16px' : '19px',
+                  color: 'var(--color-sacred-gold)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                  margin: 0,
+                  cursor: isMobile ? 'pointer' : 'default',
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  minWidth: 0,
+                }}
+              >
+                <span>{activeBook.name} {activeChapter}</span>
+                {matchingDays.length > 0 && (
+                  <span style={{
+                    fontSize: '10px',
+                    fontFamily: 'var(--font-sans)',
+                    color: PERIOD_COLORS[getReadingsForDay(matchingDays[0])?.period] || 'var(--color-sacred-gold)',
+                    border: `1px solid ${PERIOD_COLORS[getReadingsForDay(matchingDays[0])?.period] || 'rgba(229, 193, 88, 0.2)'}`,
+                    padding: '1px 6px',
+                    borderRadius: '10px',
                     fontWeight: 600,
-                    fontSize: '12px',
-                    cursor: 'pointer',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '4px',
+                    textTransform: 'uppercase',
                     flexShrink: 0,
-                  }}
-                >
-                  📖 <span style={{ display: isMobile ? 'none' : 'inline' }}>Books</span>
-                </button>
-
-                <h2 
-                  onClick={() => isMobile && toggleSidebar()}
-                  style={{
-                    fontFamily: 'var(--font-serif)',
-                    fontSize: isMobile ? '16px' : '20px',
-                    color: 'var(--color-sacred-gold)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '8px',
-                    margin: 0,
-                    cursor: isMobile ? 'pointer' : 'default',
-                    whiteSpace: 'nowrap',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                  }}
-                >
-                  <span>{activeBook.name} {activeChapter}</span>
-                  {matchingDays.length > 0 && (
-                    <span style={{
-                      fontSize: '10px',
-                      fontFamily: 'var(--font-sans)',
-                      color: PERIOD_COLORS[getReadingsForDay(matchingDays[0])?.period] || 'var(--color-sacred-gold)',
-                      border: `1px solid ${PERIOD_COLORS[getReadingsForDay(matchingDays[0])?.period] || 'rgba(229, 193, 88, 0.2)'}`,
-                      padding: '1px 6px',
-                      borderRadius: '10px',
-                      fontWeight: 600,
-                      textTransform: 'uppercase',
-                      flexShrink: 0,
-                    }}>
-                      {matchingDays.map(d => `Day ${d}`).join(', ')}
-                    </span>
-                  )}
-                </h2>
-              </div>
-
-              {/* Right actions: Reflections, Daily Gospel & Matrix */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', flexShrink: 0 }}>
-                <button
-                  onClick={() => {
-                    if (selectedGospelDate) {
-                      setSelectedGospelDate(null);
-                      setSearchParams({});
-                    } else {
-                      setAscensionMode(false);
-                      navigate('/reader?gospel=today');
-                    }
-                  }}
-                  title="Today's Catholic Daily Gospel"
-                  style={{
-                    background: selectedGospelDate ? 'rgba(229, 193, 88, 0.2)' : 'rgba(255, 255, 255, 0.05)',
-                    border: selectedGospelDate ? '1px solid var(--color-sacred-gold)' : '1px solid rgba(229, 193, 88, 0.25)',
-                    borderRadius: '6px',
-                    padding: isMobile ? '6px 10px' : '8px 14px',
-                    color: 'var(--color-sacred-gold)',
-                    fontFamily: 'var(--font-sans)',
-                    fontSize: '12px',
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '4px',
-                    transition: 'all 0.2s ease',
-                  }}
-                >
-                  👑 <span style={{ display: isMobile ? 'none' : 'inline' }}>Daily Gospel</span>
-                </button>
-
-                <button
-                  onClick={toggleNotesPanel}
-                  title="Toggle Reflections Notes Drawer"
-                  style={{
-                    background: notesPanelOpen ? 'rgba(229, 193, 88, 0.15)' : 'rgba(255, 255, 255, 0.05)',
-                    border: '1px solid rgba(229, 193, 88, 0.3)',
-                    borderRadius: '6px',
-                    padding: isMobile ? '6px 10px' : '8px 14px',
-                    color: 'var(--color-sacred-gold)',
-                    fontFamily: 'var(--font-sans)',
-                    fontSize: '12px',
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '4px',
-                  }}
-                >
-                  📝 <span style={{ display: isMobile ? 'none' : 'inline' }}>Reflections</span> {notes.length > 0 ? `(${notes.length})` : ''}
-                </button>
-
-                <button
-                  onClick={() => navigate('/wiki')}
-                  title="Open Scripture Wiki"
-                  style={{
-                    background: 'rgba(255, 255, 255, 0.05)',
-                    border: '1px solid rgba(229, 193, 88, 0.25)',
-                    borderRadius: '6px',
-                    padding: isMobile ? '6px 10px' : '8px 14px',
-                    color: 'var(--color-sacred-gold)',
-                    fontSize: '12px',
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '4px',
-                  }}
-                >
-                  📚 <span style={{ display: isMobile ? 'none' : 'inline' }}>Wiki</span>
-                </button>
-
-                <button
-                  onClick={() => navigate(selectedPodcastDay ? `/matrix?day=${selectedPodcastDay}` : '/matrix')}
-                  title="Progress Matrix"
-                  style={{
-                    background: 'rgba(255, 255, 255, 0.05)',
-                    border: '1px solid rgba(229, 193, 88, 0.2)',
-                    borderRadius: '6px',
-                    padding: isMobile ? '6px 10px' : '8px 14px',
-                    color: 'var(--color-sacred-gold)',
-                    fontSize: '12px',
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                  }}
-                >
-                  📊 <span style={{ display: isMobile ? 'none' : 'inline' }}>Matrix</span>
-                </button>
-              </div>
+                  }}>
+                    {matchingDays.map(d => `Day ${d}`).join(', ')}
+                  </span>
+                )}
+              </h2>
             </div>
 
-            {/* Second Row: Mode, Translation & Font controls */}
+            {/* Right Actions: Daily Gospel, Reflections, Wiki & Matrix */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+              <button
+                onClick={() => {
+                  if (selectedGospelDate) {
+                    setSelectedGospelDate(null);
+                    setSearchParams({});
+                  } else {
+                    setAscensionMode(false);
+                    navigate('/reader?gospel=today');
+                  }
+                }}
+                title="Today's Catholic Daily Gospel"
+                style={{
+                  background: selectedGospelDate ? 'rgba(229, 193, 88, 0.2)' : 'rgba(255, 255, 255, 0.05)',
+                  border: selectedGospelDate ? '1px solid var(--color-sacred-gold)' : '1px solid rgba(229, 193, 88, 0.25)',
+                  borderRadius: '6px',
+                  padding: '6px 10px',
+                  color: 'var(--color-sacred-gold)',
+                  fontFamily: 'var(--font-sans)',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                  whiteSpace: 'nowrap',
+                  transition: 'all 0.2s ease',
+                }}
+              >
+                👑 <span style={{ display: isMobile ? 'none' : 'inline' }}>Daily Gospel</span>
+              </button>
+
+              <button
+                onClick={toggleNotesPanel}
+                title="Toggle Reflections Notes Drawer"
+                style={{
+                  background: notesPanelOpen ? 'rgba(229, 193, 88, 0.15)' : 'rgba(255, 255, 255, 0.05)',
+                  border: '1px solid rgba(229, 193, 88, 0.3)',
+                  borderRadius: '6px',
+                  padding: '6px 10px',
+                  color: 'var(--color-sacred-gold)',
+                  fontFamily: 'var(--font-sans)',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                📝 <span style={{ display: isMobile ? 'none' : 'inline' }}>Reflections</span> {notes.length > 0 ? `(${notes.length})` : ''}
+              </button>
+
+              <button
+                onClick={() => navigate('/wiki')}
+                title="Open Scripture Wiki"
+                style={{
+                  background: 'rgba(255, 255, 255, 0.05)',
+                  border: '1px solid rgba(229, 193, 88, 0.25)',
+                  borderRadius: '6px',
+                  padding: '6px 10px',
+                  color: 'var(--color-sacred-gold)',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                📚 <span style={{ display: isMobile ? 'none' : 'inline' }}>Wiki</span>
+              </button>
+
+              <button
+                onClick={() => navigate(selectedPodcastDay ? `/matrix?day=${selectedPodcastDay}` : '/matrix')}
+                title="Progress Matrix"
+                style={{
+                  background: 'rgba(255, 255, 255, 0.05)',
+                  border: '1px solid rgba(229, 193, 88, 0.2)',
+                  borderRadius: '6px',
+                  padding: '6px 10px',
+                  color: 'var(--color-sacred-gold)',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                📊 <span style={{ display: isMobile ? 'none' : 'inline' }}>Matrix</span>
+              </button>
+            </div>
+
+            {/* Reading Controls: Mode, Translation, Font, Wiki Links & Focus */}
             <div style={{
               display: 'flex',
               alignItems: 'center',
               justifyContent: isMobile ? 'space-between' : 'flex-end',
               gap: '8px',
               flexWrap: 'wrap',
-              width: '100%',
+              marginLeft: isMobile ? 0 : 'auto',
+              width: isMobile ? '100%' : 'auto',
             }}>
               {/* Middle Toolbar Toggles - Only show Ascension mode toggle for BIAY Plan, exclude in Daily Gospel */}
               {!selectedGospelDate && (
